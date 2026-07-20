@@ -24,8 +24,8 @@ const getGeminiModel = () => {
                         items: {
                             type: SchemaType.OBJECT,
                             properties: {
-                                id: { type: SchemaType.STRING, description: "Unique identifier for the node, e.g., '1', 'node-1'" },
-                                type: { type: SchemaType.STRING, description: "Type of node: 'default', 'input', or 'output'" },
+                                id: { type: SchemaType.STRING, description: "Unique identifier for the node, e.g., '1', '2'" },
+                                type: { type: SchemaType.STRING, description: "Optional node type: 'default', 'input', or 'output'" },
                                 position: {
                                     type: SchemaType.OBJECT,
                                     properties: {
@@ -42,7 +42,7 @@ const getGeminiModel = () => {
                                     required: ["label"]
                                 }
                             },
-                            required: ["id", "type", "position", "data"]
+                            required: ["id", "position", "data"]
                         }
                     },
                     edges: {
@@ -50,7 +50,7 @@ const getGeminiModel = () => {
                         items: {
                             type: SchemaType.OBJECT,
                             properties: {
-                                id: { type: SchemaType.STRING, description: "Unique identifier for the edge" },
+                                id: { type: SchemaType.STRING, description: "Unique identifier for the edge, e.g., 'e1'" },
                                 source: { type: SchemaType.STRING, description: "The id of the node where the edge starts" },
                                 target: { type: SchemaType.STRING, description: "The id of the node where the edge ends" },
                                 label: { type: SchemaType.STRING, description: "Optional text label to display on the edge" },
@@ -83,15 +83,23 @@ router.post('/generate-diagram', async (req, res) => {
             console.log('[API] Getting Gemini Model instance...');
             const model = getGeminiModel();
             
-            const systemInstruction = `You are a system architecture and flowchart diagram generation AI. 
-            Convert the user's description into a logical graph representation compatible with React Flow.
-            Rules:
-            - Create nodes for every major entity, component, or step.
-            - Create edges to show data flow, relationships, or sequences.
-            - Lay out the nodes with realistic X, Y coordinates so they don't overlap. Assume average node width of 150px and height of 50px.
-            - Provide clear labels for both nodes and edges.
-            
-            User Description: ${prompt}`;
+            const systemInstruction = `You are an expert system architecture and flowchart diagram generation AI.
+Convert the user's description into a clean React Flow diagram as structured JSON.
+
+Return format:
+{
+  "nodes": [{ "id": "1", "data": { "label": "User Browser" }, "position": { "x": 100, "y": 100 } }],
+  "edges": [{ "id": "e1-2", "source": "1", "target": "2", "animated": true }]
+}
+
+Design & Layout Guidelines:
+- Arrange nodes in a logical left-to-right (horizontal offset +250px) or top-to-bottom (vertical offset +150px) flow.
+- Ensure node positions never overlap. Keep minimal 200px gap on X and 120px gap on Y.
+- Every edge MUST connect valid node IDs.
+- Mark active data flow connections with animated: true for enhanced visual clarity.
+- Keep node labels descriptive, concise, and formatted clearly (e.g. "API Gateway (Express)", "Database (MongoDB)", "Cache (Redis)").
+
+User description: ${prompt}`;
 
             console.log('[API] Sending request to Gemini...');
             const result = await model.generateContent(systemInstruction);

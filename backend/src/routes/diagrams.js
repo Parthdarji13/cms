@@ -11,7 +11,6 @@ const getGeminiModel = () => {
         throw new Error('Valid Gemini API Key is missing in environment variables.');
     }
     const genAI = new GoogleGenerativeAI(process.env.GEMINI_API_KEY);
-    // Use an appropriate version of gemini. The schema parameter ensures structured output
     return genAI.getGenerativeModel({
         model: "gemini-3.1-flash-lite-preview",
         generationConfig: {
@@ -24,8 +23,8 @@ const getGeminiModel = () => {
                         items: {
                             type: SchemaType.OBJECT,
                             properties: {
-                                id: { type: SchemaType.STRING, description: "Unique identifier for the node, e.g., '1', '2'" },
-                                type: { type: SchemaType.STRING, description: "Optional node type: 'default', 'input', or 'output'" },
+                                id: { type: SchemaType.STRING, description: "Unique node id e.g. '1', '2'" },
+                                type: { type: SchemaType.STRING, description: "Node type e.g. 'customNode'" },
                                 position: {
                                     type: SchemaType.OBJECT,
                                     properties: {
@@ -37,9 +36,11 @@ const getGeminiModel = () => {
                                 data: {
                                     type: SchemaType.OBJECT,
                                     properties: {
-                                        label: { type: SchemaType.STRING, description: "The text to display inside the node" }
+                                        label: { type: SchemaType.STRING, description: "Short title or name of component e.g. 'API Gateway (Kong)'" },
+                                        description: { type: SchemaType.STRING, description: "Explanatory subtext e.g. 'Routes traffic, rate-limits & validates JWT tokens'" },
+                                        category: { type: SchemaType.STRING, description: "One of: 'client', 'server', 'database', 'cloud', 'auth', 'process', 'decision'" }
                                     },
-                                    required: ["label"]
+                                    required: ["label", "description", "category"]
                                 }
                             },
                             required: ["id", "position", "data"]
@@ -50,11 +51,11 @@ const getGeminiModel = () => {
                         items: {
                             type: SchemaType.OBJECT,
                             properties: {
-                                id: { type: SchemaType.STRING, description: "Unique identifier for the edge, e.g., 'e1'" },
-                                source: { type: SchemaType.STRING, description: "The id of the node where the edge starts" },
-                                target: { type: SchemaType.STRING, description: "The id of the node where the edge ends" },
-                                label: { type: SchemaType.STRING, description: "Optional text label to display on the edge" },
-                                animated: { type: SchemaType.BOOLEAN, description: "Whether the edge should have an animation" }
+                                id: { type: SchemaType.STRING, description: "Unique edge id e.g. 'e1-2'" },
+                                source: { type: SchemaType.STRING, description: "Source node id" },
+                                target: { type: SchemaType.STRING, description: "Target node id" },
+                                label: { type: SchemaType.STRING, description: "Connection description e.g. 'HTTPS POST /api', 'Async Event', 'SQL Query'" },
+                                animated: { type: SchemaType.BOOLEAN, description: "True for active/dynamic data flow" }
                             },
                             required: ["id", "source", "target"]
                         }
@@ -66,9 +67,111 @@ const getGeminiModel = () => {
     });
 };
 
+// Helper function to refine layout spacing and prevent overlap
+function refineNodeLayout(nodes) {
+    if (!nodes || !Array.isArray(nodes)) return nodes;
+    
+    // Grid alignment per tier
+    const layerXMap = {};
+    const colWidth = 320;
+    const rowHeight = 160;
 
-// Generate Diagram Endpoint
-// Does not strictly require auth (for guest mode support)
+    return nodes.map((node, index) => {
+        let posX = node.position?.x ?? (index * colWidth);
+        let posY = node.position?.y ?? 150;
+
+        // Snapping into clean spaced layers
+        const colIndex = Math.floor(posX / colWidth);
+        if (!layerXMap[colIndex]) {
+            layerXMap[colIndex] = 0;
+        } else {
+            layerXMap[colIndex] += 1;
+        }
+
+        // Adjust coordinates if too close
+        const adjustedX = Math.max(100, colIndex * colWidth + 100);
+        const adjustedY = Math.max(100, layerXMap[colIndex] * rowHeight + 100);
+
+        return {
+            ...node,
+            position: { x: adjustedX, y: adjustedY }
+        };
+    });
+}
+
+// Helper to generate a specific diagram type
+async function generateDiagramType(model, diagramType, prompt) {
+    let systemInstruction = '';
+
+    if (diagramType === 'flowchart') {
+        systemInstruction = `You are a Flowchart Diagram Generator AI.
+Convert the user prompt into a structured Flowchart diagram JSON matching standard flowchart conventions.
+
+Flowchart Requirements:
+1. Include standard flowchart shapes:
+   - START node -> category: 'start' (label: 'START', description: 'Process start point')
+   - DECISION node -> category: 'decision' (label: e.g. 'Validate Input?', 'Check Stock?')
+   - PROCESS nodes -> category: 'process' (label: e.g. 'Process Order', 'Send Notification')
+   - ACTION node -> category: 'action' (label: e.g. 'Submit Form', 'Redirect User')
+   - STOP node -> category: 'stop' (label: 'STOP', description: 'End of process')
+2. Arrange nodes horizontally:
+   - START (x: 100, y: 200) -> Decision (x: 380, y: 200)
+   - Decision branches to parallel Process 1 (x: 680, y: 100), Process 2 (x: 680, y: 200), Process 3 (x: 680, y: 300)
+   - Process nodes merge into Action (x: 980, y: 200) -> STOP (x: 1240, y: 200).
+3. Connect all edges with clear labels ("Yes", "No", "Proceed", "On Complete").
+
+User Prompt: ${prompt}`;
+    } else if (diagramType === 'datapipeline') {
+        systemInstruction = `You are a Data Engineering Pipeline Diagram AI.
+Convert the user prompt into a structured Data Flow & ELT Pipeline diagram JSON.
+
+Data Pipeline Requirements:
+1. Model the complete end-to-end data lifecycle:
+   - Data Sources -> category: 'database' or 'cloud' (e.g. 'SQL RDBMS', 'NoSQL DBMS', 'SaaS Apps', 'Log Files')
+   - Data Warehouse / Transform -> category: 'server' or 'cloud' (e.g. 'Snowflake Data Warehouse', 'Spark ETL')
+   - Analytics / Consumer -> category: 'client' or 'cloud' (e.g. 'Analytics Dashboard', 'ML Model')
+2. For EVERY edge, provide stage label:
+   - Edge from Data Sources -> Warehouse: label 'EXTRACT' or 'LOAD', animated: true
+   - Edge inside Warehouse -> Analytics: label 'ANALYZE' or 'TRANSFORM', animated: true
+3. Position nodes horizontally across tiers:
+   - Data Sources stacked vertically at x: 100 (y: 100, y: 250, y: 400)
+   - Warehouse / Transform at x: 550, y: 250
+   - Analytics at x: 950, y: 250.
+
+User Prompt: ${prompt}`;
+    } else {
+        // Architecture
+        systemInstruction = `You are a System Architecture Diagram AI.
+Convert the user prompt into a structured System Architecture diagram JSON.
+
+Architecture Guidelines:
+1. Model key cloud & application components:
+   - Client Apps (Web/Mobile) -> category: 'client' (x: 100)
+   - Identity / Auth Service -> category: 'auth' (x: 380)
+   - API Gateway / Nginx -> category: 'cloud' or 'server' (x: 660)
+   - Backend Microservices / Containers -> category: 'server' (x: 960)
+   - Database (MongoDB / PostgreSQL) -> category: 'database' (x: 1260)
+2. Every node MUST have:
+   - "label": Short title (e.g. "ASP.NET WEB API", "POSTGRESQL DB", "NGINX GATEWAY")
+   - "description": Component role (e.g. "Docker Container / Microservice", "Primary Relational DB")
+   - "category": 'client' | 'server' | 'database' | 'cloud' | 'auth'
+3. Every edge MUST have descriptive connection label (e.g. "HTTPS / JSON", "TLS SQL Query", "JWT Auth").
+
+User Prompt: ${prompt}`;
+    }
+
+    const result = await model.generateContent(systemInstruction);
+    const responseText = result.response.text();
+    const diagramJSON = JSON.parse(responseText);
+    
+    if (diagramJSON.nodes) {
+        diagramJSON.nodes = refineNodeLayout(diagramJSON.nodes);
+    }
+    
+    return diagramJSON;
+}
+
+// Generate Diagram Endpoint (Generates ALL 3 Diagrams simultaneously!)
 router.post('/generate-diagram', async (req, res) => {
     console.log('[API] /generate-diagram hit with body:', req.body);
     try {
@@ -83,41 +186,23 @@ router.post('/generate-diagram', async (req, res) => {
             console.log('[API] Getting Gemini Model instance...');
             const model = getGeminiModel();
             
-            const systemInstruction = `You are an expert system architecture and flowchart diagram generation AI.
-Convert the user's description into a clean React Flow diagram as structured JSON.
+            console.log('[API] Generating all 3 diagram types concurrently with Promise.all...');
+            const [architecture, flowchart, datapipeline] = await Promise.all([
+                generateDiagramType(model, 'architecture', prompt),
+                generateDiagramType(model, 'flowchart', prompt),
+                generateDiagramType(model, 'datapipeline', prompt)
+            ]);
 
-Return format:
-{
-  "nodes": [{ "id": "1", "data": { "label": "User Browser" }, "position": { "x": 100, "y": 100 } }],
-  "edges": [{ "id": "e1-2", "source": "1", "target": "2", "animated": true }]
-}
-
-Design & Layout Guidelines:
-- Arrange nodes in a logical left-to-right (horizontal offset +250px) or top-to-bottom (vertical offset +150px) flow.
-- Ensure node positions never overlap. Keep minimal 200px gap on X and 120px gap on Y.
-- Every edge MUST connect valid node IDs.
-- Mark active data flow connections with animated: true for enhanced visual clarity.
-- Keep node labels descriptive, concise, and formatted clearly (e.g. "API Gateway (Express)", "Database (MongoDB)", "Cache (Redis)").
-
-User description: ${prompt}`;
-
-            console.log('[API] Sending request to Gemini...');
-            const result = await model.generateContent(systemInstruction);
-            console.log('[API] Received response from Gemini. Extracting text...');
-            const responseText = result.response.text();
-            console.log('[API] Raw Gemini Response:', responseText);
+            console.log('[API] Successfully generated all 3 diagrams!');
             
-            // The response should be pure JSON due to the responseSchema configured above
-            console.log('[API] Parsing JSON...');
-            const diagramJSON = JSON.parse(responseText);
-            console.log('[API] JSON parsed cleanly. Sending map output.');
-            
-            res.json(diagramJSON);
+            res.json({
+                architecture,
+                flowchart,
+                datapipeline
+            });
         } catch (genError) {
-            console.error('[API] Gemini Generation Error Full Object:', genError);
-            console.error('[API] Gemini Generation Error Message:', genError.message);
-            console.error('[API] Gemini Status / Details:', genError.status, genError.statusText, genError.errorDetails);
-            res.status(500).json({ error: 'Failed to generate diagram from AI.', details: genError.message, stack: genError.stack });
+            console.error('[API] Gemini Generation Error:', genError);
+            res.status(500).json({ error: 'Failed to generate diagram from AI.', details: genError.message });
         }
 
     } catch (error) {

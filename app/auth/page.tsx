@@ -15,24 +15,28 @@ export default function AuthPage() {
   const [password, setPassword] = useState('');
   const [name, setName] = useState('');
   const [isLoading, setIsLoading] = useState(false);
-  
+
   const { login } = useAuth();
   const router = useRouter();
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsLoading(true);
-    
+
     try {
       const endpoint = isLogin ? '/auth/login' : '/auth/signup';
-      const payload = isLogin ? { email, password } : { name, email, password };
-      
+      const cleanEmail = email.trim();
+      const payload = isLogin
+        ? { email: cleanEmail, password }
+        : { name: name.trim(), email: cleanEmail, password };
+
       const response = await api.post(endpoint, payload);
-      
-      toast.success(isLogin ? 'Logged in successfully!' : 'Account created on MongoDB Cloud!');
+
+      toast.success(isLogin ? 'Logged in successfully!' : 'Account created');
       login(response.data.token, response.data.user);
     } catch (error: any) {
-      toast.error(error.response?.data?.error || 'An error occurred during authentication');
+      const errorMessage = error.response?.data?.error || error.message || 'An error occurred during authentication';
+      toast.error(errorMessage);
     } finally {
       setIsLoading(false);
     }
@@ -41,18 +45,18 @@ export default function AuthPage() {
   return (
     <div className="min-h-screen bg-zinc-950 text-zinc-50 flex flex-col relative overflow-hidden">
       <Navbar />
-      
+
       {/* Background Ambient Glow */}
       <div className="absolute top-1/4 left-1/2 -translate-x-1/2 w-[600px] h-[350px] bg-indigo-600/15 rounded-full blur-[140px] pointer-events-none -z-10" />
 
       <main className="flex-grow flex items-center justify-center p-4 py-12 z-10">
         <div className="w-full max-w-md glass-panel border border-zinc-800/80 rounded-3xl overflow-hidden shadow-2xl relative">
-          
+
           {/* Top Gradient Line Accent */}
           <div className="h-1.5 w-full bg-gradient-to-r from-indigo-500 via-purple-500 to-indigo-500"></div>
-          
+
           <div className="p-8">
-            
+
             {/* Header */}
             <div className="text-center mb-8">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-500/10 border border-indigo-500/20 text-indigo-300 text-xs font-semibold uppercase tracking-wider mb-3">
@@ -71,18 +75,16 @@ export default function AuthPage() {
               <button
                 type="button"
                 onClick={() => setIsLogin(true)}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all ${
-                  isLogin ? 'bg-indigo-600 text-white shadow-md' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                className={`py-2 text-xs font-semibold rounded-lg transition-all ${isLogin ? 'bg-indigo-600 text-white shadow-md' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
               >
                 Sign In
               </button>
               <button
                 type="button"
                 onClick={() => setIsLogin(false)}
-                className={`py-2 text-xs font-semibold rounded-lg transition-all ${
-                  !isLogin ? 'bg-indigo-600 text-white shadow-md' : 'text-zinc-400 hover:text-zinc-200'
-                }`}
+                className={`py-2 text-xs font-semibold rounded-lg transition-all ${!isLogin ? 'bg-indigo-600 text-white shadow-md' : 'text-zinc-400 hover:text-zinc-200'
+                  }`}
               >
                 Create Account
               </button>
@@ -97,10 +99,10 @@ export default function AuthPage() {
                   </label>
                   <div className="relative">
                     <UserIcon className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                    <input 
+                    <input
                       type="text"
                       className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-zinc-500 outline-none transition font-medium"
-                      placeholder="Parth Darji"
+                      placeholder="john"
                       value={name}
                       onChange={(e) => setName(e.target.value)}
                       required={!isLogin}
@@ -109,14 +111,14 @@ export default function AuthPage() {
                   </div>
                 </div>
               )}
-              
+
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
                   Email Address
                 </label>
                 <div className="relative">
                   <Mail className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input 
+                  <input
                     type="email"
                     className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-zinc-500 outline-none transition font-medium"
                     placeholder="you@example.com"
@@ -127,14 +129,14 @@ export default function AuthPage() {
                   />
                 </div>
               </div>
-              
+
               <div>
                 <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
                   Password
                 </label>
                 <div className="relative">
                   <Lock className="absolute left-3.5 top-1/2 -translate-y-1/2 w-4 h-4 text-zinc-500" />
-                  <input 
+                  <input
                     type="password"
                     className="w-full bg-zinc-950/80 border border-zinc-800 focus:border-indigo-500 rounded-xl py-2.5 pl-10 pr-4 text-sm text-white placeholder-zinc-500 outline-none transition font-medium"
                     placeholder="••••••••"
@@ -146,9 +148,9 @@ export default function AuthPage() {
                   />
                 </div>
               </div>
-              
-              <button 
-                type="submit" 
+
+              <button
+                type="submit"
                 className="w-full bg-indigo-600 hover:bg-indigo-500 text-white font-bold py-3 rounded-xl transition-all shadow-lg shadow-indigo-600/25 flex items-center justify-center gap-2 mt-6 text-sm"
                 disabled={isLoading}
               >
@@ -159,7 +161,7 @@ export default function AuthPage() {
                 )}
               </button>
             </form>
-            
+
             <div className="mt-8 relative">
               <div className="absolute inset-0 flex items-center">
                 <div className="w-full border-t border-zinc-800/80"></div>
@@ -168,8 +170,8 @@ export default function AuthPage() {
                 <span className="px-3 bg-zinc-900/90 text-zinc-500 rounded-full font-medium">Or quick demo</span>
               </div>
             </div>
-            
-            <button 
+
+            <button
               onClick={() => router.push('/editor')}
               className="mt-6 w-full glass-card hover:bg-zinc-800/80 text-zinc-300 hover:text-white font-semibold py-3 rounded-xl border border-zinc-800 transition-all flex items-center justify-center gap-2 text-xs"
             >

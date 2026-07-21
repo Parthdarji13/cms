@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, ReactNode } from
 import { useRouter } from 'next/navigation';
 import { jwtDecode } from 'jwt-decode';
 import { setToken, removeToken, getToken } from '../lib/auth';
+import api from '../lib/api';
 
 export interface User {
   id: string;
@@ -26,25 +27,41 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const router = useRouter();
 
   useEffect(() => {
-    // Check initial auth state from localStorage
-    const token = getToken();
-    if (token) {
-      try {
-        const decoded: any = jwtDecode(token);
-        // We only have userId in the token, but we could fetch full user info here
-        // For MVP, we pass the userData when logging in, but on refresh, we only have token
-        // A complete app would have an explicit /auth/me endpoint. Let's just mock the user 
-        // using the decoded user id to keep session alive.
-        if (decoded.exp * 1000 > Date.now()) {
-            setUser({ id: decoded.userId, name: 'User', email: '' });
-        } else {
+    const initAuth = async () => {
+      const token = getToken();
+      if (token) {
+        try {
+          const decoded: any = jwtDecode(token);
+          if (decoded.exp && decoded.exp * 1000 > Date.now()) {
+            // Instant load from token payload
+            setUser({
+              id: decoded.userId || decoded.id,
+              name: decoded.name || 'User',
+              email: decoded.email || ''
+            });
+
+            // Fetch authoritative profile from server
+            try {
+              const response = await api.get('/auth/me');
+              if (response.data?.user) {
+                setUser(response.data.user);
+              }
+            } catch (err) {
+              // Server fetch error; decoded claims remain active unless 401 triggers unauthorized event
+            }
+          } else {
             removeToken();
+            setUser(null);
+          }
+        } catch (error) {
+          removeToken();
+          setUser(null);
         }
-      } catch (error) {
-        removeToken();
       }
-    }
-    setLoading(false);
+      setLoading(false);
+    };
+
+    initAuth();
 
     // Listen to global unauth events from Axios interceptor
     const handleUnauthorized = () => {

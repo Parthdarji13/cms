@@ -46,6 +46,17 @@ const initialNodesRaw: Node[] = [
 ];
 
 function EditorContent() {
+  const [diagramsMap, setDiagramsMap] = useState<{
+    architecture: { nodes: Node[]; edges: Edge[] };
+    flowchart: { nodes: Node[]; edges: Edge[] };
+    datapipeline: { nodes: Node[]; edges: Edge[] };
+  }>({
+    architecture: { nodes: initialNodesRaw, edges: [] },
+    flowchart: { nodes: [], edges: [] },
+    datapipeline: { nodes: [], edges: [] }
+  });
+
+  const [diagramType, setDiagramType] = useState<'architecture' | 'flowchart' | 'datapipeline'>('architecture');
   const [nodes, setNodes, onNodesChange] = useNodesState(initialNodesRaw);
   const [edges, setEdges, onEdgesChange] = useEdgesState<Edge>([]);
   const [prompt, setPrompt] = useState('');
@@ -76,7 +87,7 @@ function EditorContent() {
 
   // Attach delete callback to nodes
   const attachNodeCallbacks = useCallback((nodeList: Node[]) => {
-    return nodeList.map((n) => ({
+    return (nodeList || []).map((n) => ({
       ...n,
       type: 'customNode',
       data: {
@@ -86,17 +97,24 @@ function EditorContent() {
     }));
   }, [handleDeleteNode]);
 
-  // Attach callback on mount or node updates
-  useEffect(() => {
-    setNodes((nds) => nds.map(n => ({
-      ...n,
-      type: 'customNode',
-      data: {
-        ...n.data,
-        onDeleteNode: handleDeleteNode
-      }
-    })));
-  }, [handleDeleteNode, setNodes]);
+  // Tab switcher handler: Syncs current canvas to map and loads new diagram view
+  const switchDiagramTab = (newType: 'architecture' | 'flowchart' | 'datapipeline') => {
+    if (newType === diagramType) return;
+    
+    // Save current active diagram into map first
+    setDiagramsMap(prev => ({
+      ...prev,
+      [diagramType]: { nodes, edges }
+    }));
+
+    // Switch active type and load target diagram
+    setDiagramType(newType);
+    const target = diagramsMap[newType];
+    if (target) {
+      setNodes(attachNodeCallbacks(target.nodes));
+      setEdges(target.edges);
+    }
+  };
 
   // Load existing diagram if ID is present
   useEffect(() => {
@@ -146,40 +164,50 @@ function EditorContent() {
     setSelectedNodeId(null);
   };
 
-  const handleGenerate = async (e?: React.FormEvent, customPrompt?: string) => {
+  const handleGenerate = async (e?: React.FormEvent) => {
     if (e) e.preventDefault();
-    const activePrompt = customPrompt || prompt;
-    if (!activePrompt.trim()) return;
+    if (!prompt.trim()) return;
 
     setIsGenerating(true);
-    let generationToast = toast.loading('AI is crafting your visual architecture...');
+    let generationToast = toast.loading('AI is generating all 3 diagram views (Architecture, Flowchart & Data Pipeline)...');
     
     try {
-      const response = await api.post('/diagrams/generate-diagram', { prompt: activePrompt });
+      const response = await api.post('/diagrams/generate-diagram', { prompt });
       
-      let newNodes = response.data.nodes || [];
-      const newEdges = response.data.edges || [];
-      
-      if (newNodes.length === 0) {
-        throw new Error("No nodes generated");
-      }
+      const archNodes = attachNodeCallbacks(response.data.architecture?.nodes || []);
+      const archEdges = response.data.architecture?.edges || [];
 
-      const enhancedNodes = attachNodeCallbacks(newNodes);
-      setNodes(enhancedNodes);
-      setEdges(newEdges);
+      const flowNodes = attachNodeCallbacks(response.data.flowchart?.nodes || []);
+      const flowEdges = response.data.flowchart?.edges || [];
+
+      const pipeNodes = attachNodeCallbacks(response.data.datapipeline?.nodes || []);
+      const pipeEdges = response.data.datapipeline?.edges || [];
+
+      const newMap = {
+        architecture: { nodes: archNodes, edges: archEdges },
+        flowchart: { nodes: flowNodes, edges: flowEdges },
+        datapipeline: { nodes: pipeNodes, edges: pipeEdges }
+      };
+
+      setDiagramsMap(newMap);
+
+      // Display current active tab diagram
+      const activeDiagram = newMap[diagramType];
+      setNodes(activeDiagram.nodes);
+      setEdges(activeDiagram.edges);
       
       if (!user) {
         localStorage.setItem('guest_diagram', JSON.stringify({
           title,
-          nodes: enhancedNodes,
-          edges: newEdges
+          nodes: activeDiagram.nodes,
+          edges: activeDiagram.edges
         }));
       }
 
-      toast.success('Diagram generated successfully!', { id: generationToast });
-      if (!customPrompt) setPrompt('');
+      toast.success('All 3 diagrams generated! Switch tabs above to view each diagram.', { id: generationToast, duration: 4500 });
+      setPrompt('');
     } catch (error: any) {
-      toast.error(error.response?.data?.error || 'Failed to generate diagram from AI', { id: generationToast });
+      toast.error(error.response?.data?.error || 'Failed to generate diagrams from AI', { id: generationToast });
     } finally {
       setIsGenerating(false);
     }
@@ -231,6 +259,19 @@ function EditorContent() {
     }));
   };
 
+  const updateSelectedNodeDescription = (newDesc: string) => {
+    if (!selectedNodeId) return;
+    setNodes((nds) => nds.map((n) => {
+      if (n.id === selectedNodeId) {
+        return {
+          ...n,
+          data: { ...n.data, description: newDesc }
+        };
+      }
+      return n;
+    }));
+  };
+
   const updateSelectedNodeCategory = (category: string) => {
     if (!selectedNodeId) return;
     setNodes((nds) => nds.map((n) => {
@@ -252,6 +293,7 @@ function EditorContent() {
       position: { x: Math.random() * 250 + 100, y: Math.random() * 250 + 100 },
       data: { 
         label: 'New Component',
+        description: 'Custom added node component',
         category: 'server',
         onDeleteNode: handleDeleteNode
       }
@@ -368,36 +410,48 @@ function EditorContent() {
             <Background color="#27272a" gap={20} size={1.5} />
             <Controls className="!bg-zinc-900/90 !border-zinc-800 !text-white !fill-white" />
             
-            {/* Floating AI Generation Bar */}
+            {/* Floating AI Generation Bar & Instant Tab Switcher */}
             <Panel position="bottom-center" className="w-full max-w-2xl px-4 pointer-events-none mb-6">
-              <div className="flex flex-col gap-2">
-                {/* Prompt Presets Chips */}
-                <div className="flex items-center gap-2 justify-center pointer-events-auto overflow-x-auto py-1">
-                  <span className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider hidden sm:inline-block">Presets:</span>
+              <div className="flex flex-col gap-2.5">
+                
+                {/* Diagram View Tabs */}
+                <div className="flex items-center justify-center gap-2 pointer-events-auto bg-zinc-950/90 p-1.5 rounded-2xl border border-zinc-800 backdrop-blur-xl shadow-2xl">
                   <button
                     type="button"
-                    onClick={() => handleGenerate(undefined, 'Ecommerce App with Next.js, Express API, Redis Cache & MongoDB')}
-                    className="text-xs bg-zinc-900/80 hover:bg-indigo-600/30 border border-zinc-800 hover:border-indigo-500/50 text-zinc-300 hover:text-indigo-200 px-3 py-1 rounded-full backdrop-blur-md transition-all shadow-sm shrink-0"
+                    onClick={() => switchDiagramTab('architecture')}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                      diagramType === 'architecture' 
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
+                    }`}
                   >
-                    🛍️ E-Commerce Flow
+                    <Server className="w-4 h-4 text-sky-400" /> 1. System Architecture
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleGenerate(undefined, 'Microservices architecture with API Gateway, Auth Service, Database, & Message Queue')}
-                    className="text-xs bg-zinc-900/80 hover:bg-indigo-600/30 border border-zinc-800 hover:border-indigo-500/50 text-zinc-300 hover:text-indigo-200 px-3 py-1 rounded-full backdrop-blur-md transition-all shadow-sm shrink-0"
+                    onClick={() => switchDiagramTab('flowchart')}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                      diagramType === 'flowchart' 
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
+                    }`}
                   >
-                    ⚡ Microservices
+                    <Sparkles className="w-4 h-4 text-emerald-400" /> 2. Process Flowchart
                   </button>
                   <button
                     type="button"
-                    onClick={() => handleGenerate(undefined, 'OAuth 2.0 Auth flow with User Browser, Auth Server, JWT Token & Resource API')}
-                    className="text-xs bg-zinc-900/80 hover:bg-indigo-600/30 border border-zinc-800 hover:border-indigo-500/50 text-zinc-300 hover:text-indigo-200 px-3 py-1 rounded-full backdrop-blur-md transition-all shadow-sm shrink-0"
+                    onClick={() => switchDiagramTab('datapipeline')}
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
+                      diagramType === 'datapipeline' 
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                        : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
+                    }`}
                   >
-                    🔑 Auth & JWT
+                    <Database className="w-4 h-4 text-purple-400" /> 3. Data Pipeline
                   </button>
                 </div>
 
-                {/* Main Prompt Bar */}
+                {/* Main Prompt Input Bar (Generates all 3 diagrams!) */}
                 <form 
                   onSubmit={(e) => handleGenerate(e)} 
                   className="glass-panel border border-zinc-700/80 shadow-2xl p-2 rounded-2xl flex items-center gap-2 pointer-events-auto transition-all focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500"
@@ -409,26 +463,26 @@ function EditorContent() {
                     type="text"
                     value={prompt}
                     onChange={(e) => setPrompt(e.target.value)}
-                    placeholder="Describe your system (e.g. AWS serverless pipeline with S3, Lambda, and DynamoDB)..."
+                    placeholder="Enter system prompt (e.g. Hospital Management System or E-Commerce Store)..."
                     className="flex-1 bg-transparent border-none focus:outline-none text-sm px-2 text-white placeholder-zinc-500 font-medium"
                     disabled={isGenerating}
                   />
                   <button
                     type="submit"
                     disabled={isGenerating || !prompt.trim()}
-                    className="bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white px-4 py-2.5 rounded-xl transition-all font-semibold text-xs flex items-center justify-center gap-1.5 shrink-0 shadow-lg shadow-indigo-600/20"
+                    className="bg-indigo-600 hover:bg-indigo-500 disabled:bg-zinc-800 disabled:text-zinc-500 text-white px-5 py-2.5 rounded-xl transition-all font-semibold text-xs flex items-center justify-center gap-2 shrink-0 shadow-lg shadow-indigo-600/20"
                   >
-                    {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Generate AI <Send className="w-3.5 h-3.5" /></>}
+                    {isGenerating ? <Loader2 className="w-4 h-4 animate-spin" /> : <>Generate All 3 Diagrams <Send className="w-3.5 h-3.5" /></>}
                   </button>
                 </form>
               </div>
             </Panel>
           </ReactFlow>
 
-          {/* Right Inspector Panel for Selected Node CRUD */}
+          {/* Right Inspector Panel for Selected Node Editing */}
           {selectedNode && (
-            <div className="absolute right-4 top-4 bottom-24 w-80 glass-panel rounded-2xl border border-zinc-800 p-5 z-20 shadow-2xl flex flex-col justify-between animate-in fade-in slide-in-from-right-4 duration-200">
-              <div className="space-y-5">
+            <div className="absolute right-4 top-4 bottom-24 w-80 glass-panel rounded-2xl border border-zinc-800 p-5 z-20 shadow-2xl flex flex-col justify-between animate-in fade-in slide-in-from-right-4 duration-200 overflow-y-auto">
+              <div className="space-y-4">
                 <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
                   <div className="flex items-center gap-2 text-indigo-400 font-semibold text-sm">
                     <Sliders className="w-4 h-4" />
@@ -442,23 +496,37 @@ function EditorContent() {
                   </button>
                 </div>
 
-                {/* Node Label Edit */}
+                {/* Component Title Edit */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
-                    Component Label
+                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                    Component Title
                   </label>
-                  <textarea
-                    rows={3}
+                  <input
+                    type="text"
                     value={(selectedNode.data as unknown as CustomNodeData)?.label || ''}
                     onChange={(e) => updateSelectedNodeLabel(e.target.value)}
-                    className="w-full bg-zinc-950/70 border border-zinc-800 focus:border-indigo-500 rounded-xl p-3 text-sm text-zinc-100 outline-none transition font-medium resize-none"
+                    className="w-full bg-zinc-950/70 border border-zinc-800 focus:border-indigo-500 rounded-xl p-2.5 text-sm text-zinc-100 outline-none transition font-medium"
                     placeholder="Enter node title..."
                   />
                 </div>
 
-                {/* Category Selector */}
+                {/* Subtext Description Edit */}
                 <div>
-                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                    Subtext Description
+                  </label>
+                  <textarea
+                    rows={3}
+                    value={(selectedNode.data as unknown as CustomNodeData)?.description || ''}
+                    onChange={(e) => updateSelectedNodeDescription(e.target.value)}
+                    className="w-full bg-zinc-950/70 border border-zinc-800 focus:border-indigo-500 rounded-xl p-2.5 text-xs text-zinc-300 outline-none transition font-medium resize-none leading-relaxed"
+                    placeholder="Brief description of component function..."
+                  />
+                </div>
+
+                {/* Category Style Selector */}
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
                     Category Style
                   </label>
                   <div className="grid grid-cols-2 gap-2">
@@ -468,7 +536,9 @@ function EditorContent() {
                       { id: 'database', label: 'Database', icon: Database, color: 'text-emerald-400' },
                       { id: 'cloud', label: 'Cloud Svc', icon: Cloud, color: 'text-purple-400' },
                       { id: 'auth', label: 'Security', icon: ShieldCheck, color: 'text-amber-400' },
-                      { id: 'default', label: 'Generic', icon: Sparkles, color: 'text-zinc-400' },
+                      { id: 'process', label: 'Process Step', icon: Sparkles, color: 'text-teal-400' },
+                      { id: 'decision', label: 'Decision', icon: HelpCircle, color: 'text-rose-400' },
+                      { id: 'default', label: 'Generic', icon: Layers, color: 'text-zinc-400' },
                     ].map((cat) => {
                       const CatIcon = cat.icon;
                       const isSelected = (selectedNode.data as unknown as CustomNodeData)?.category === cat.id;
@@ -476,14 +546,14 @@ function EditorContent() {
                         <button
                           key={cat.id}
                           onClick={() => updateSelectedNodeCategory(cat.id)}
-                          className={`flex items-center gap-2 p-2.5 rounded-xl border text-xs font-semibold transition-all ${
+                          className={`flex items-center gap-2 p-2 rounded-xl border text-xs font-semibold transition-all ${
                             isSelected 
                               ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm' 
                               : 'bg-zinc-900/50 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
                           }`}
                         >
                           <CatIcon className={`w-3.5 h-3.5 ${cat.color}`} />
-                          <span>{cat.label}</span>
+                          <span className="truncate">{cat.label}</span>
                         </button>
                       );
                     })}
@@ -492,13 +562,13 @@ function EditorContent() {
               </div>
 
               {/* Single Node Deletion Button */}
-              <div className="pt-4 border-t border-zinc-800/80">
+              <div className="pt-4 border-t border-zinc-800/80 mt-4">
                 <button
                   onClick={() => handleDeleteNode(selectedNode.id)}
-                  className="w-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold py-2.5 rounded-xl text-xs transition-all flex items-center justify-center gap-2"
+                  className="w-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold py-2 rounded-xl text-xs transition-all flex items-center justify-center gap-2"
                 >
                   <Trash2 className="w-4 h-4" />
-                  Delete This Node
+                  Delete Node
                 </button>
               </div>
             </div>

@@ -45,9 +45,14 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
               const response = await api.get('/auth/me');
               if (response.data?.user) {
                 setUser(response.data.user);
+              } else {
+                removeToken();
+                setUser(null);
               }
             } catch (err) {
-              // Server fetch error; decoded claims remain active unless 401 triggers unauthorized event
+              // Clear token if server verification fails or server is unreachable
+              removeToken();
+              setUser(null);
             }
           } else {
             removeToken();

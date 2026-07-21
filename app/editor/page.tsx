@@ -7,30 +7,31 @@ import Navbar from '@/components/Navbar';
 import CustomNodeComponent, { CustomNodeData } from '@/components/CustomNode';
 import api from '@/lib/api';
 import toast from 'react-hot-toast';
-import { 
-  ReactFlow, 
-  Controls, 
-  Background, 
-  useNodesState, 
-  useEdgesState, 
-  addEdge, 
-  Connection, 
-  Edge, 
+import {
+  ReactFlow,
+  Controls,
+  Background,
+  useNodesState,
+  useEdgesState,
+  addEdge,
+  reconnectEdge,
+  Connection,
+  Edge,
   Panel,
   ReactFlowProvider,
   Node
 } from '@xyflow/react';
 import '@xyflow/react/dist/style.css';
-import { 
-  Send, 
-  Loader2, 
-  Save, 
-  Download, 
-  Wand2, 
-  Plus, 
-  Trash2, 
-  Sliders, 
-  X, 
+import {
+  Send,
+  Loader2,
+  Save,
+  Download,
+  Wand2,
+  Plus,
+  Trash2,
+  Sliders,
+  X,
   Sparkles,
   Layers,
   HelpCircle,
@@ -38,7 +39,8 @@ import {
   Server,
   User,
   Cloud,
-  ShieldCheck
+  ShieldCheck,
+  ArrowRight
 } from 'lucide-react';
 
 const initialNodesRaw: Node[] = [
@@ -64,12 +66,13 @@ function EditorContent() {
   const [isSaving, setIsSaving] = useState(false);
   const [title, setTitle] = useState('Untitled Diagram');
   const [selectedNodeId, setSelectedNodeId] = useState<string | null>(null);
+  const [selectedEdgeId, setSelectedEdgeId] = useState<string | null>(null);
 
   const searchParams = useSearchParams();
   const diagramId = searchParams.get('id');
   const router = useRouter();
   const { user } = useAuth();
-  
+
   const reactFlowWrapper = useRef<HTMLDivElement>(null);
 
   const nodeTypes = useMemo(() => ({
@@ -84,6 +87,13 @@ function EditorContent() {
     setSelectedNodeId((prev) => (prev === nodeId ? null : prev));
     toast('Node removed', { icon: '🗑️' });
   }, [setNodes, setEdges]);
+
+  // Single edge deletion handler
+  const handleDeleteEdge = useCallback((edgeId: string) => {
+    setEdges((eds) => eds.filter((e) => e.id !== edgeId));
+    setSelectedEdgeId((prev) => (prev === edgeId ? null : prev));
+    toast('Connection line removed', { icon: '✂️' });
+  }, [setEdges]);
 
   // Attach delete callback to nodes
   const attachNodeCallbacks = useCallback((nodeList: Node[]) => {
@@ -100,19 +110,29 @@ function EditorContent() {
   // Tab switcher handler: Syncs current canvas to map and loads new diagram view
   const switchDiagramTab = (newType: 'architecture' | 'flowchart' | 'datapipeline') => {
     if (newType === diagramType) return;
-    
+
     // Save current active diagram into map first
-    setDiagramsMap(prev => ({
-      ...prev,
+    const updatedMap = {
+      ...diagramsMap,
       [diagramType]: { nodes, edges }
-    }));
+    };
+    setDiagramsMap(updatedMap);
 
     // Switch active type and load target diagram
     setDiagramType(newType);
-    const target = diagramsMap[newType];
+    const target = updatedMap[newType];
     if (target) {
-      setNodes(attachNodeCallbacks(target.nodes));
+      const newNodes = attachNodeCallbacks(target.nodes);
+      setNodes(newNodes);
       setEdges(target.edges);
+
+      localStorage.setItem('guest_diagram', JSON.stringify({
+        title,
+        diagramsMap: updatedMap,
+        nodes: newNodes,
+        edges: target.edges,
+        diagramType: newType
+      }));
     }
   };
 
@@ -127,14 +147,16 @@ function EditorContent() {
       fetchDiagram(diagramId);
     } else {
       const guestData = localStorage.getItem('guest_diagram');
-      if (guestData && !user) {
+      if (guestData) {
         try {
           const parsed = JSON.parse(guestData);
+          if (parsed.diagramsMap) setDiagramsMap(parsed.diagramsMap);
           if (parsed.nodes) setNodes(attachNodeCallbacks(parsed.nodes));
           if (parsed.edges) setEdges(parsed.edges);
           if (parsed.title) setTitle(parsed.title);
+          if (parsed.diagramType) setDiagramType(parsed.diagramType);
         } catch (e) {
-          console.error("Failed to parse guest diagram");
+          console.error("Failed to parse guest diagram", e);
         }
       }
     }
@@ -144,6 +166,9 @@ function EditorContent() {
     try {
       const response = await api.get(`/diagrams/${id}`);
       setTitle(response.data.title);
+      if (response.data.diagramJSON.diagramsMap) {
+        setDiagramsMap(response.data.diagramJSON.diagramsMap);
+      }
       setNodes(attachNodeCallbacks(response.data.diagramJSON.nodes || []));
       setEdges(response.data.diagramJSON.edges || []);
     } catch (error) {
@@ -152,16 +177,31 @@ function EditorContent() {
   };
 
   const onConnect = useCallback(
-    (params: Edge | Connection) => setEdges((eds) => addEdge(params, eds)),
+    (params: Edge | Connection) => setEdges((eds) => addEdge({ ...params, animated: true, type: 'smoothstep' }, eds)),
+    [setEdges]
+  );
+
+  const onReconnect = useCallback(
+    (oldEdge: Edge, newConnection: Connection) => {
+      setEdges((els) => reconnectEdge(oldEdge, newConnection, els));
+      toast.success('Connection line reconnected!');
+    },
     [setEdges]
   );
 
   const handleNodeClick = (_: React.MouseEvent, node: Node) => {
     setSelectedNodeId(node.id);
+    setSelectedEdgeId(null);
+  };
+
+  const handleEdgeClick = (_: React.MouseEvent, edge: Edge) => {
+    setSelectedEdgeId(edge.id);
+    setSelectedNodeId(null);
   };
 
   const handlePaneClick = () => {
     setSelectedNodeId(null);
+    setSelectedEdgeId(null);
   };
 
   const handleGenerate = async (e?: React.FormEvent) => {
@@ -170,18 +210,18 @@ function EditorContent() {
 
     setIsGenerating(true);
     let generationToast = toast.loading('AI is generating all 3 diagram views (Architecture, Flowchart & Data Pipeline)...');
-    
+
     try {
       const response = await api.post('/diagrams/generate-diagram', { prompt });
-      
+
       const archNodes = attachNodeCallbacks(response.data.architecture?.nodes || []);
-      const archEdges = response.data.architecture?.edges || [];
+      const archEdges = (response.data.architecture?.edges || []).map((e: any) => ({ ...e, type: 'smoothstep' }));
 
       const flowNodes = attachNodeCallbacks(response.data.flowchart?.nodes || []);
-      const flowEdges = response.data.flowchart?.edges || [];
+      const flowEdges = (response.data.flowchart?.edges || []).map((e: any) => ({ ...e, type: 'smoothstep' }));
 
       const pipeNodes = attachNodeCallbacks(response.data.datapipeline?.nodes || []);
-      const pipeEdges = response.data.datapipeline?.edges || [];
+      const pipeEdges = (response.data.datapipeline?.edges || []).map((e: any) => ({ ...e, type: 'smoothstep' }));
 
       const newMap = {
         architecture: { nodes: archNodes, edges: archEdges },
@@ -195,14 +235,20 @@ function EditorContent() {
       const activeDiagram = newMap[diagramType];
       setNodes(activeDiagram.nodes);
       setEdges(activeDiagram.edges);
-      
-      if (!user) {
-        localStorage.setItem('guest_diagram', JSON.stringify({
-          title,
-          nodes: activeDiagram.nodes,
-          edges: activeDiagram.edges
-        }));
-      }
+
+      const generatedTitle = prompt.trim()
+        ? prompt.trim().charAt(0).toUpperCase() + prompt.trim().slice(1)
+        : 'Generated Diagram';
+      setTitle(generatedTitle);
+
+      // Persist to local storage so refreshing page won't lose the newly generated diagram
+      localStorage.setItem('guest_diagram', JSON.stringify({
+        title: generatedTitle,
+        diagramsMap: newMap,
+        nodes: activeDiagram.nodes,
+        edges: activeDiagram.edges,
+        diagramType
+      }));
 
       toast.success('All 3 diagrams generated! Switch tabs above to view each diagram.', { id: generationToast, duration: 4500 });
       setPrompt('');
@@ -219,13 +265,17 @@ function EditorContent() {
         icon: '🔒',
         duration: 4000
       });
-      localStorage.setItem('guest_diagram', JSON.stringify({ title, nodes, edges }));
+      localStorage.setItem('guest_diagram', JSON.stringify({ title, diagramsMap, nodes, edges, diagramType }));
       router.push('/auth');
       return;
     }
 
     setIsSaving(true);
-    const diagramJSON = { nodes, edges };
+    const updatedMap = {
+      ...diagramsMap,
+      [diagramType]: { nodes, edges }
+    };
+    const diagramJSON = { nodes, edges, diagramsMap: updatedMap };
 
     try {
       if (diagramId) {
@@ -243,8 +293,9 @@ function EditorContent() {
     }
   };
 
-  // Node editing handlers
+  // Selection inspection handlers
   const selectedNode = useMemo(() => nodes.find(n => n.id === selectedNodeId), [nodes, selectedNodeId]);
+  const selectedEdge = useMemo(() => edges.find(e => e.id === selectedEdgeId), [edges, selectedEdgeId]);
 
   const updateSelectedNodeLabel = (newLabel: string) => {
     if (!selectedNodeId) return;
@@ -285,13 +336,67 @@ function EditorContent() {
     }));
   };
 
+  const updateSelectedEdgeLabel = (newLabel: string) => {
+    if (!selectedEdgeId) return;
+    setEdges((eds) => eds.map((e) => {
+      if (e.id === selectedEdgeId) {
+        return {
+          ...e,
+          label: newLabel
+        };
+      }
+      return e;
+    }));
+  };
+
+  const updateSelectedEdgeSource = (newSourceId: string) => {
+    if (!selectedEdgeId || !newSourceId) return;
+    setEdges((eds) => eds.map((e) => {
+      if (e.id === selectedEdgeId) {
+        return {
+          ...e,
+          source: newSourceId
+        };
+      }
+      return e;
+    }));
+    toast.success('Connection start node updated!');
+  };
+
+  const updateSelectedEdgeTarget = (newTargetId: string) => {
+    if (!selectedEdgeId || !newTargetId) return;
+    setEdges((eds) => eds.map((e) => {
+      if (e.id === selectedEdgeId) {
+        return {
+          ...e,
+          target: newTargetId
+        };
+      }
+      return e;
+    }));
+    toast.success('Connection destination node updated!');
+  };
+
+  const toggleSelectedEdgeAnimated = () => {
+    if (!selectedEdgeId) return;
+    setEdges((eds) => eds.map((e) => {
+      if (e.id === selectedEdgeId) {
+        return {
+          ...e,
+          animated: !e.animated
+        };
+      }
+      return e;
+    }));
+  };
+
   const addNewNode = () => {
     const newNodeId = `node-${Date.now()}`;
     const newNode: Node = {
       id: newNodeId,
       type: 'customNode',
       position: { x: Math.random() * 250 + 100, y: Math.random() * 250 + 100 },
-      data: { 
+      data: {
         label: 'New Component',
         description: 'Custom added node component',
         category: 'server',
@@ -300,6 +405,7 @@ function EditorContent() {
     };
     setNodes((nds) => [...nds, newNode]);
     setSelectedNodeId(newNodeId);
+    setSelectedEdgeId(null);
     toast.success('New node added!');
   };
 
@@ -319,6 +425,8 @@ function EditorContent() {
     setNodes([]);
     setEdges([]);
     setSelectedNodeId(null);
+    setSelectedEdgeId(null);
+    localStorage.removeItem('guest_diagram');
     toast('Canvas cleared', { icon: '🧹' });
   };
 
@@ -327,7 +435,7 @@ function EditorContent() {
   return (
     <div className="flex flex-col h-screen bg-zinc-950 text-zinc-50 overflow-hidden select-none">
       <Navbar />
-      
+
       {/* Top Toolbar */}
       <div className="h-14 border-b border-zinc-800/80 bg-zinc-900/60 backdrop-blur-md flex items-center justify-between px-4 z-20 shrink-0 shadow-lg">
         <div className="flex items-center gap-3 flex-1">
@@ -343,14 +451,14 @@ function EditorContent() {
             {nodes.length} {nodes.length === 1 ? 'Node' : 'Nodes'}
           </span>
         </div>
-        
+
         <div className="flex items-center gap-2">
           {!user && (
             <span className="text-xs bg-zinc-800/80 text-zinc-400 px-3 py-1.5 rounded-lg border border-zinc-700/50 hidden sm:inline-block">
               Guest Mode
             </span>
           )}
-          
+
           <button
             onClick={addNewNode}
             className="px-3 py-1.5 border border-zinc-700/80 bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-all text-xs font-semibold flex items-center gap-1.5 text-zinc-200 hover:text-white shadow-sm"
@@ -359,7 +467,7 @@ function EditorContent() {
             <Plus className="w-4 h-4 text-indigo-400" />
             Add Node
           </button>
-          
+
           <button
             onClick={handleExportJSON}
             className="p-2 border border-zinc-700/80 bg-zinc-800 hover:bg-zinc-700 rounded-lg transition-all text-zinc-300 hover:text-white shadow-sm"
@@ -375,7 +483,7 @@ function EditorContent() {
           >
             <Trash2 className="w-4 h-4" />
           </button>
-          
+
           <button
             onClick={handleSave}
             disabled={isSaving}
@@ -397,7 +505,10 @@ function EditorContent() {
             onNodesChange={onNodesChange}
             onEdgesChange={onEdgesChange}
             onConnect={onConnect}
+            onReconnect={onReconnect}
+            edgesReconnectable={true}
             onNodeClick={handleNodeClick}
+            onEdgeClick={handleEdgeClick}
             onPaneClick={handlePaneClick}
             colorMode="dark"
             fitView
@@ -409,51 +520,48 @@ function EditorContent() {
           >
             <Background color="#27272a" gap={20} size={1.5} />
             <Controls className="!bg-zinc-900/90 !border-zinc-800 !text-white !fill-white" />
-            
+
             {/* Floating AI Generation Bar & Instant Tab Switcher */}
             <Panel position="bottom-center" className="w-full max-w-2xl px-4 pointer-events-none mb-6">
               <div className="flex flex-col gap-2.5">
-                
+
                 {/* Diagram View Tabs */}
                 <div className="flex items-center justify-center gap-2 pointer-events-auto bg-zinc-950/90 p-1.5 rounded-2xl border border-zinc-800 backdrop-blur-xl shadow-2xl">
                   <button
                     type="button"
                     onClick={() => switchDiagramTab('architecture')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                      diagramType === 'architecture' 
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${diagramType === 'architecture'
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400'
                         : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-                    }`}
+                      }`}
                   >
                     <Server className="w-4 h-4 text-sky-400" /> 1. System Architecture
                   </button>
                   <button
                     type="button"
                     onClick={() => switchDiagramTab('flowchart')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                      diagramType === 'flowchart' 
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${diagramType === 'flowchart'
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400'
                         : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-                    }`}
+                      }`}
                   >
                     <Sparkles className="w-4 h-4 text-emerald-400" /> 2. Process Flowchart
                   </button>
                   <button
                     type="button"
                     onClick={() => switchDiagramTab('datapipeline')}
-                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${
-                      diagramType === 'datapipeline' 
-                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400' 
+                    className={`px-4 py-2 rounded-xl text-xs font-bold transition-all flex items-center gap-2 ${diagramType === 'datapipeline'
+                        ? 'bg-indigo-600 text-white shadow-md shadow-indigo-600/30 ring-1 ring-indigo-400'
                         : 'text-zinc-400 hover:text-zinc-100 hover:bg-zinc-900'
-                    }`}
+                      }`}
                   >
                     <Database className="w-4 h-4 text-purple-400" /> 3. Data Pipeline
                   </button>
                 </div>
 
                 {/* Main Prompt Input Bar (Generates all 3 diagrams!) */}
-                <form 
-                  onSubmit={(e) => handleGenerate(e)} 
+                <form
+                  onSubmit={(e) => handleGenerate(e)}
                   className="glass-panel border border-zinc-700/80 shadow-2xl p-2 rounded-2xl flex items-center gap-2 pointer-events-auto transition-all focus-within:border-indigo-500 focus-within:ring-1 focus-within:ring-indigo-500"
                 >
                   <div className="p-2 text-indigo-400 bg-indigo-500/10 rounded-xl">
@@ -488,7 +596,7 @@ function EditorContent() {
                     <Sliders className="w-4 h-4" />
                     <span>Node Inspector</span>
                   </div>
-                  <button 
+                  <button
                     onClick={() => setSelectedNodeId(null)}
                     className="p-1 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800 transition"
                   >
@@ -546,11 +654,10 @@ function EditorContent() {
                         <button
                           key={cat.id}
                           onClick={() => updateSelectedNodeCategory(cat.id)}
-                          className={`flex items-center gap-2 p-2 rounded-xl border text-xs font-semibold transition-all ${
-                            isSelected 
-                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm' 
+                          className={`flex items-center gap-2 p-2 rounded-xl border text-xs font-semibold transition-all ${isSelected
+                              ? 'bg-indigo-600/20 border-indigo-500 text-white shadow-sm'
                               : 'bg-zinc-900/50 border-zinc-800 text-zinc-400 hover:border-zinc-700 hover:text-zinc-200'
-                          }`}
+                            }`}
                         >
                           <CatIcon className={`w-3.5 h-3.5 ${cat.color}`} />
                           <span className="truncate">{cat.label}</span>
@@ -569,6 +676,106 @@ function EditorContent() {
                 >
                   <Trash2 className="w-4 h-4" />
                   Delete Node
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Right Inspector Panel for Selected Edge Editing */}
+          {selectedEdge && !selectedNode && (
+            <div className="absolute right-4 top-4 bottom-24 w-80 glass-panel rounded-2xl border border-zinc-800 p-5 z-20 shadow-2xl flex flex-col justify-between animate-in fade-in slide-in-from-right-4 duration-200 overflow-y-auto">
+              <div className="space-y-4">
+                <div className="flex items-center justify-between border-b border-zinc-800 pb-3">
+                  <div className="flex items-center gap-2 text-indigo-400 font-semibold text-sm">
+                    <Sliders className="w-4 h-4" />
+                    <span>Connection Line Inspector</span>
+                  </div>
+                  <button
+                    onClick={() => setSelectedEdgeId(null)}
+                    className="p-1 text-zinc-400 hover:text-white rounded-md hover:bg-zinc-800 transition"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {/* Connection Label Edit */}
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                    Connection Text / Action Label
+                  </label>
+                  <input
+                    type="text"
+                    value={(selectedEdge.label as string) || ''}
+                    onChange={(e) => updateSelectedEdgeLabel(e.target.value)}
+                    className="w-full bg-zinc-950/70 border border-zinc-800 focus:border-indigo-500 rounded-xl p-2.5 text-sm text-zinc-100 outline-none transition font-medium"
+                    placeholder="e.g. HTTPS POST, EXTRACT, Yes / Valid..."
+                  />
+                </div>
+
+                {/* Connection Source & Target Reconnect Dropdowns */}
+                <div className="space-y-3 pt-2 border-t border-zinc-800/80">
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">
+                      From Start Node (Source)
+                    </label>
+                    <select
+                      value={selectedEdge.source}
+                      onChange={(e) => updateSelectedEdgeSource(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 rounded-xl p-2 text-xs text-zinc-200 outline-none transition font-medium"
+                    >
+                      {nodes.map(n => (
+                        <option key={n.id} value={n.id}>
+                          {(n.data as unknown as CustomNodeData)?.label || `Node ${n.id}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-1">
+                      To Destination Node (Target)
+                    </label>
+                    <select
+                      value={selectedEdge.target}
+                      onChange={(e) => updateSelectedEdgeTarget(e.target.value)}
+                      className="w-full bg-zinc-950 border border-zinc-800 focus:border-indigo-500 rounded-xl p-2 text-xs text-zinc-200 outline-none transition font-medium"
+                    >
+                      {nodes.map(n => (
+                        <option key={n.id} value={n.id}>
+                          {(n.data as unknown as CustomNodeData)?.label || `Node ${n.id}`}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Animation Toggle */}
+                <div>
+                  <label className="block text-xs font-semibold text-zinc-400 uppercase tracking-wider mb-1.5">
+                    Flow Animation
+                  </label>
+                  <button
+                    type="button"
+                    onClick={toggleSelectedEdgeAnimated}
+                    className={`w-full py-2.5 px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 transition-all ${selectedEdge.animated
+                        ? 'bg-indigo-600/20 border-indigo-500 text-indigo-300'
+                        : 'bg-zinc-900 border-zinc-800 text-zinc-400 hover:text-zinc-200'
+                      }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    {selectedEdge.animated ? 'Animated Data Flow Active' : 'Static Line Connection'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Delete Connection Line Button */}
+              <div className="pt-4 border-t border-zinc-800/80 mt-4">
+                <button
+                  onClick={() => handleDeleteEdge(selectedEdge.id)}
+                  className="w-full bg-red-500/10 hover:bg-red-500/20 border border-red-500/30 text-red-400 font-semibold py-2 rounded-xl text-xs transition-all flex items-center justify-center gap-2"
+                >
+                  <Trash2 className="w-4 h-4" />
+                  Delete Connection Line
                 </button>
               </div>
             </div>

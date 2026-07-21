@@ -67,36 +67,100 @@ const getGeminiModel = () => {
     });
 };
 
-// Helper function to refine layout spacing and prevent overlap
-function refineNodeLayout(nodes) {
-    if (!nodes || !Array.isArray(nodes)) return nodes;
-    
-    // Grid alignment per tier
-    const layerXMap = {};
-    const colWidth = 320;
-    const rowHeight = 160;
+// Helper function to refine layout spacing and prevent overlap based on graph topology
+function refineNodeLayout(nodes, edges = []) {
+    if (!nodes || !Array.isArray(nodes) || nodes.length === 0) return nodes;
 
-    return nodes.map((node, index) => {
-        let posX = node.position?.x ?? (index * colWidth);
-        let posY = node.position?.y ?? 150;
+    const inDegree = {};
+    const adjList = {};
+    const nodeMap = {};
 
-        // Snapping into clean spaced layers
-        const colIndex = Math.floor(posX / colWidth);
-        if (!layerXMap[colIndex]) {
-            layerXMap[colIndex] = 0;
-        } else {
-            layerXMap[colIndex] += 1;
-        }
-
-        // Adjust coordinates if too close
-        const adjustedX = Math.max(100, colIndex * colWidth + 100);
-        const adjustedY = Math.max(100, layerXMap[colIndex] * rowHeight + 100);
-
-        return {
-            ...node,
-            position: { x: adjustedX, y: adjustedY }
-        };
+    nodes.forEach(node => {
+        inDegree[node.id] = 0;
+        adjList[node.id] = [];
+        nodeMap[node.id] = node;
     });
+
+    if (Array.isArray(edges)) {
+        edges.forEach(edge => {
+            if (edge.source && edge.target && inDegree[edge.target] !== undefined) {
+                inDegree[edge.target] = (inDegree[edge.target] || 0) + 1;
+                if (adjList[edge.source]) {
+                    adjList[edge.source].push(edge.target);
+                }
+            }
+        });
+    }
+
+    // Determine topological levels (columns)
+    const levelMap = {};
+    const queue = [];
+
+    // Nodes with 0 in-degree start at Level 0
+    nodes.forEach(node => {
+        if (inDegree[node.id] === 0) {
+            levelMap[node.id] = 0;
+            queue.push(node.id);
+        }
+    });
+
+    // If graph has cycles or disconnected nodes, assign remaining to Level 0
+    if (queue.length === 0) {
+        nodes.forEach(node => {
+            levelMap[node.id] = 0;
+            queue.push(node.id);
+        });
+    }
+
+    // BFS level assignment
+    while (queue.length > 0) {
+        const currId = queue.shift();
+        const currLevel = levelMap[currId] || 0;
+
+        const neighbors = adjList[currId] || [];
+        neighbors.forEach(neighborId => {
+            const nextLevel = currLevel + 1;
+            if (levelMap[neighborId] === undefined || levelMap[neighborId] < nextLevel) {
+                levelMap[neighborId] = nextLevel;
+                queue.push(neighborId);
+            }
+        });
+    }
+
+    // Group nodes by assigned level
+    const levelGroups = {};
+    nodes.forEach(node => {
+        const lvl = levelMap[node.id] !== undefined ? levelMap[node.id] : 0;
+        if (!levelGroups[lvl]) {
+            levelGroups[lvl] = [];
+        }
+        levelGroups[lvl].push(node);
+    });
+
+    const colWidth = 350;
+    const rowHeight = 180;
+    const resultNodes = [];
+
+    Object.keys(levelGroups).sort((a, b) => Number(a) - Number(b)).forEach(lvlStr => {
+        const lvl = Number(lvlStr);
+        const group = levelGroups[lvl];
+        
+        // Calculate vertical centering offset
+        const totalHeight = group.length * rowHeight;
+        const startY = Math.max(100, 300 - (totalHeight / 2));
+
+        group.forEach((node, index) => {
+            const posX = 100 + (lvl * colWidth);
+            const posY = startY + (index * rowHeight);
+
+            resultNodes.push({
+                ...node,
+                position: { x: posX, y: posY }
+            });
+        });
+    });
+
+    return resultNodes;
 }
 
 // Helper to generate a specific diagram type
@@ -114,11 +178,7 @@ Flowchart Requirements:
    - PROCESS nodes -> category: 'process' (label: e.g. 'Process Order', 'Send Notification')
    - ACTION node -> category: 'action' (label: e.g. 'Submit Form', 'Redirect User')
    - STOP node -> category: 'stop' (label: 'STOP', description: 'End of process')
-2. Arrange nodes horizontally:
-   - START (x: 100, y: 200) -> Decision (x: 380, y: 200)
-   - Decision branches to parallel Process 1 (x: 680, y: 100), Process 2 (x: 680, y: 200), Process 3 (x: 680, y: 300)
-   - Process nodes merge into Action (x: 980, y: 200) -> STOP (x: 1240, y: 200).
-3. Connect all edges with clear labels ("Yes", "No", "Proceed", "On Complete").
+2. Connect all edges with clear labels ("Yes", "No", "Proceed", "On Complete").
 
 User Prompt: ${prompt}`;
     } else if (diagramType === 'datapipeline') {
@@ -133,10 +193,6 @@ Data Pipeline Requirements:
 2. For EVERY edge, provide stage label:
    - Edge from Data Sources -> Warehouse: label 'EXTRACT' or 'LOAD', animated: true
    - Edge inside Warehouse -> Analytics: label 'ANALYZE' or 'TRANSFORM', animated: true
-3. Position nodes horizontally across tiers:
-   - Data Sources stacked vertically at x: 100 (y: 100, y: 250, y: 400)
-   - Warehouse / Transform at x: 550, y: 250
-   - Analytics at x: 950, y: 250.
 
 User Prompt: ${prompt}`;
     } else {
@@ -146,11 +202,11 @@ Convert the user prompt into a structured System Architecture diagram JSON.
 
 Architecture Guidelines:
 1. Model key cloud & application components:
-   - Client Apps (Web/Mobile) -> category: 'client' (x: 100)
-   - Identity / Auth Service -> category: 'auth' (x: 380)
-   - API Gateway / Nginx -> category: 'cloud' or 'server' (x: 660)
-   - Backend Microservices / Containers -> category: 'server' (x: 960)
-   - Database (MongoDB / PostgreSQL) -> category: 'database' (x: 1260)
+   - Client Apps (Web/Mobile) -> category: 'client'
+   - Identity / Auth Service -> category: 'auth'
+   - API Gateway / Nginx -> category: 'cloud' or 'server'
+   - Backend Microservices / Containers -> category: 'server'
+   - Database (MongoDB / PostgreSQL) -> category: 'database'
 2. Every node MUST have:
    - "label": Short title (e.g. "ASP.NET WEB API", "POSTGRESQL DB", "NGINX GATEWAY")
    - "description": Component role (e.g. "Docker Container / Microservice", "Primary Relational DB")
@@ -165,7 +221,7 @@ User Prompt: ${prompt}`;
     const diagramJSON = JSON.parse(responseText);
     
     if (diagramJSON.nodes) {
-        diagramJSON.nodes = refineNodeLayout(diagramJSON.nodes);
+        diagramJSON.nodes = refineNodeLayout(diagramJSON.nodes, diagramJSON.edges || []);
     }
     
     return diagramJSON;

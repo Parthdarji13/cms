@@ -4,6 +4,7 @@
   "main": "index.js",
   "scripts": {
     "start": "node src/index.js",
+    "build": "echo 'No build step required for backend'",
     "dev": "node src/index.js",
     "test": "echo \"Error: no test specified\" && exit 1"
   },

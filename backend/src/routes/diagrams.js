@@ -113,6 +113,7 @@ function refineNodeLayout(nodes, edges = []) {
     }
 
     // BFS level assignment
+    const visitCount = {};
     while (queue.length > 0) {
         const currId = queue.shift();
         const currLevel = levelMap[currId] || 0;
@@ -120,9 +121,16 @@ function refineNodeLayout(nodes, edges = []) {
         const neighbors = adjList[currId] || [];
         neighbors.forEach(neighborId => {
             const nextLevel = currLevel + 1;
+            // Prevent cycles: if nextLevel exceeds total number of nodes, it's a loop. Stop traversing.
+            if (nextLevel > nodes.length) {
+                return;
+            }
             if (levelMap[neighborId] === undefined || levelMap[neighborId] < nextLevel) {
                 levelMap[neighborId] = nextLevel;
-                queue.push(neighborId);
+                visitCount[neighborId] = (visitCount[neighborId] || 0) + 1;
+                if (visitCount[neighborId] <= nodes.length) {
+                    queue.push(neighborId);
+                }
             }
         });
     }

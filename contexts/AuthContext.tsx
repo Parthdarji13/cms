@@ -1,6 +1,7 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useContext, useState, useEffect, ReactNode, useCallback } from 'react';
 import { useRouter } from 'next/navigation';
 import { jwtDecode } from 'jwt-decode';
 import { setToken, removeToken, getToken } from '../lib/auth';
@@ -25,6 +26,18 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
   const [user, setUser] = useState<User | null>(null);
   const [loading, setLoading] = useState(true);
   const router = useRouter();
+
+  const login = useCallback((token: string, userData: User) => {
+    setToken(token);
+    setUser(userData);
+    router.push('/dashboard');
+  }, [router]);
+
+  const logout = useCallback(() => {
+    removeToken();
+    setUser(null);
+    router.push('/auth');
+  }, [router]);
 
   useEffect(() => {
     const initAuth = async () => {
@@ -74,19 +87,7 @@ export const AuthProvider = ({ children }: { children: ReactNode }) => {
     };
     window.addEventListener('auth:unauthorized', handleUnauthorized);
     return () => window.removeEventListener('auth:unauthorized', handleUnauthorized);
-  }, []);
-
-  const login = (token: string, userData: User) => {
-    setToken(token);
-    setUser(userData);
-    router.push('/dashboard');
-  };
-
-  const logout = () => {
-    removeToken();
-    setUser(null);
-    router.push('/auth');
-  };
+  }, [logout]);
 
   return (
     <AuthContext.Provider value={{ user, loading, login, logout }}>

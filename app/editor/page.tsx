@@ -1,3 +1,4 @@
+/* eslint-disable @typescript-eslint/no-explicit-any */
 "use client";
 
 import React, { useState, useCallback, useRef, useEffect, Suspense, useMemo } from 'react';
@@ -122,19 +123,24 @@ function EditorContent() {
     setDiagramType(newType);
     const target = updatedMap[newType];
     if (target) {
-      const newNodes = attachNodeCallbacks(target.nodes);
-      setNodes(newNodes);
+      setNodes(attachNodeCallbacks(target.nodes));
       setEdges(target.edges);
-
-      localStorage.setItem('guest_diagram', JSON.stringify({
-        title,
-        diagramsMap: updatedMap,
-        nodes: newNodes,
-        edges: target.edges,
-        diagramType: newType
-      }));
     }
   };
+
+  const fetchDiagram = useCallback(async (id: string) => {
+    try {
+      const response = await api.get(`/diagrams/${id}`);
+      setTitle(response.data.title);
+      if (response.data.diagramJSON.diagramsMap) {
+        setDiagramsMap(response.data.diagramJSON.diagramsMap);
+      }
+      setNodes(attachNodeCallbacks(response.data.diagramJSON.nodes || []));
+      setEdges(response.data.diagramJSON.edges || []);
+    } catch (error) {
+      toast.error('Failed to load diagram');
+    }
+  }, [attachNodeCallbacks, setNodes, setEdges]);
 
   // Load existing diagram if ID is present
   useEffect(() => {
@@ -147,7 +153,7 @@ function EditorContent() {
       fetchDiagram(diagramId);
     } else {
       const guestData = localStorage.getItem('guest_diagram');
-      if (guestData) {
+      if (guestData && !user) {
         try {
           const parsed = JSON.parse(guestData);
           if (parsed.diagramsMap) setDiagramsMap(parsed.diagramsMap);
@@ -160,21 +166,7 @@ function EditorContent() {
         }
       }
     }
-  }, [diagramId, user, router, attachNodeCallbacks, setNodes, setEdges]);
-
-  const fetchDiagram = async (id: string) => {
-    try {
-      const response = await api.get(`/diagrams/${id}`);
-      setTitle(response.data.title);
-      if (response.data.diagramJSON.diagramsMap) {
-        setDiagramsMap(response.data.diagramJSON.diagramsMap);
-      }
-      setNodes(attachNodeCallbacks(response.data.diagramJSON.nodes || []));
-      setEdges(response.data.diagramJSON.edges || []);
-    } catch (error) {
-      toast.error('Failed to load diagram');
-    }
-  };
+  }, [diagramId, user, router, attachNodeCallbacks, setNodes, setEdges, fetchDiagram]);
 
   const onConnect = useCallback(
     (params: Edge | Connection) => setEdges((eds) => addEdge({ ...params, animated: true, type: 'smoothstep' }, eds)),
@@ -209,7 +201,7 @@ function EditorContent() {
     if (!prompt.trim()) return;
 
     setIsGenerating(true);
-    let generationToast = toast.loading('AI is generating all 3 diagram views (Architecture, Flowchart & Data Pipeline)...');
+    const generationToast = toast.loading('AI is generating all 3 diagram views (Architecture, Flowchart & Data Pipeline)...');
 
     try {
       const response = await api.post('/diagrams/generate-diagram', { prompt });

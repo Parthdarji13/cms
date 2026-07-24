@@ -16,7 +16,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "AI Diagram Generator",
+  title: "DiagramAI - AI Diagram Generator",
   description: "Generate system architecture diagrams from text prompts using AI.",
 };
 
